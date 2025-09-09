@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Wallet Birthday Brick Breaker</title>
+<style>
+  body { margin:0; overflow:hidden; font-family:'Arial', sans-serif; background:#1e1e2f; }
+  canvas { display:block; margin:0 auto; background:#1e1e2f; }
+  #title { position:absolute; top:10px; left:50%; transform:translateX(-50%); font-size:22px; font-weight:bold; color:#f9d342; letter-spacing:1px; text-shadow: 1px 1px 4px #000; }
+  #popup { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(30,30,47,0.95); border-radius:15px; color:#f9d342; padding:25px; text-align:center; display:none; box-shadow:0 5px 20px rgba(0,0,0,0.6); z-index:10; }
+  #popup button { margin-top:15px; padding:12px 25px; border:none; border-radius:12px; background:#f9d342; color:#1e1e2f; font-weight:bold; cursor:pointer; transition:transform 0.2s; font-size:16px;}
+  #popup button:hover { transform:scale(1.05); }
+  #startScreen { position:absolute; top:0; left:0; width:100%; height:100%; display:flex; justify-content:center; align-items:center; flex-direction:column; background:rgba(0,0,0,0.6); color:#f9d342; z-index:10; }
+  #startScreen h1 { font-size:28px; color:#f9d342; margin-bottom:20px; text-shadow:1px 1px 3px #000; }
+  #startScreen button { padding:14px 28px; border:none; border-radius:12px; background:#f9d342; color:#1e1e2f; font-weight:bold; cursor:pointer; font-size:16px;}
+</style>
+</head>
+<body>
+<div id="title">🎂Wallet's Birthday</div>
+<div id="startScreen">
+  <h1>Wallet Birthday Brick Breaker</h1>
+  <button onclick="startGame()">Tap to Start</button>
+</div>
+<canvas id="gameCanvas"></canvas>
+<div id="popup">
+  <div id="popupMessage"></div>
+  <button onclick="restartGame()">Retry</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let paddleWidth, paddleHeight, paddleX;
+let ballRadius, x, y, dx, dy;
+let brickRowCount = 3;
+let brickColumnCount = 3;
+let brickWidth, brickHeight, brickOffsetTop, brickOffsetLeft;
+let bricks = [];
+let score = 0;
+let gameRunning = false;
+let rightPressed = false;
+let leftPressed = false;
+let confettiParticles = [];
+
+// Images
+const wallpaper = new Image();
+wallpaper.src = "bg.jpg";
+
+const brickImages = [];
+const brickImageSrc = ["dogs.png","telegram.png","ton.png","notcoin.jpg"];
+brickImageSrc.forEach(src => { const img = new Image(); img.src = src; brickImages.push(img); });
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+
+  paddleWidth = canvas.width * 0.25;
+  paddleHeight = canvas.height * 0.02;
+  paddleX = (canvas.width - paddleWidth)/2;
+
+  ballRadius = Math.min(canvas.width, canvas.height) * 0.02;
+  x = canvas.width/2;
+  y = canvas.height - paddleHeight - 30;
+  dx = canvas.width*0.008;
+  dy = -canvas.width*0.008;
+
+  brickWidth = canvas.width / brickColumnCount;
+  brickHeight = canvas.height * 0.15;
+  brickOffsetTop = canvas.height * 0.1;
+  brickOffsetLeft = 0;
+
+  buildBricks();
+}
+
+window.addEventListener('resize', () => { resizeCanvas(); if(gameRunning) draw(); });
+
+function buildBricks(){
+  bricks = [];
+  for(let c=0;c<brickColumnCount;c++){
+    bricks[c]=[];
+    for(let r=0;r<brickRowCount;r++){
+      bricks[c][r]={x:0,y:0,status:1,alpha:1};
+    }
+  }
+}
+
+CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,h,r){ if(r===undefined) r=0;
+  this.beginPath();
+  this.moveTo(x+r,y); this.lineTo(x+w-r,y);
+  this.quadraticCurveTo(x+w,y,x+w,y+r);
+  this.lineTo(x+w,y+h-r);
+  this.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  this.lineTo(x+r,y+h);
+  this.quadraticCurveTo(x,y+h,x,y+h-r);
+  this.lineTo(x,y+r);
+  this.quadraticCurveTo(x,y,x+r,y);
+  this.closePath();
+}
+
+function drawBricks(){
+  // Draw wallpaper contained inside brick area
+  const areaWidth = brickColumnCount * brickWidth;
+  const areaHeight = brickRowCount * brickHeight;
+  const scaleX = areaWidth / wallpaper.width;
+  const scaleY = areaHeight / wallpaper.height;
+  const scale = Math.min(scaleX, scaleY);
+  const imgW = wallpaper.width * scale;
+  const imgH = wallpaper.height * scale;
+  const offsetX = brickOffsetLeft + (areaWidth - imgW)/2;
+  const offsetY = brickOffsetTop + (areaHeight - imgH)/2;
+  ctx.drawImage(wallpaper, offsetX, offsetY, imgW, imgH);
+
+  for(let c=0;c<brickColumnCount;c++){
+    for(let r=0;r<brickRowCount;r++){
+      let b = bricks[c][r];
+      let brickX = c * brickWidth;
+      let brickY = r * brickHeight + brickOffsetTop;
+      b.x = brickX; b.y = brickY;
+
+      if(b.status === 1 || b.alpha > 0){
+        let imgIndex = (r*brickColumnCount + c) % brickImages.length;
+        ctx.globalAlpha = b.status===1 ? 1 : b.alpha;
+        ctx.shadowColor = "rgba(0,0,0,0.3)";
+        ctx.shadowBlur = 8;
+        ctx.drawImage(brickImages[imgIndex], brickX, brickY, brickWidth, brickHeight);
+        if(b.status===0 && b.alpha>0) b.alpha = Math.max(b.alpha - 0.05, 0);
+      }
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
+    }
+  }
+}
+
+function collisionDetection(){
+  for(let c=0;c<brickColumnCount;c++){
+    for(let r=0;r<brickRowCount;r++){
+      let b=bricks[c][r];
+      if(b.status===1){
+        if(x>b.x && x<b.x+brickWidth && y>b.y && y<b.y+brickHeight){
+          dy=-dy;
+          b.status=0;
+          score++;
+          if(score===brickRowCount*brickColumnCount){
+            gameRunning=false;
+            showPopup("🎉 Happy Birthday Wallet! You Win! 🎉");
+            createConfetti();
+          }
+        }
+      }
+    }
+  }
+}
+
+function drawBall(){
+  ctx.beginPath();
+  ctx.arc(x,y,ballRadius,0,Math.PI*2);
+  const grad = ctx.createRadialGradient(x,y,ballRadius*0.3,x,y,ballRadius);
+  grad.addColorStop(0,'#f9d342');
+  grad.addColorStop(1,'#cfa800');
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.closePath();
+}
+
+function drawPaddle(){
+  const grad = ctx.createLinearGradient(paddleX,0,paddleX+paddleWidth,0);
+  grad.addColorStop(0,'#4b7bec');
+  grad.addColorStop(1,'#3867d6');
+  ctx.beginPath();
+  ctx.roundRect(paddleX,canvas.height-paddleHeight-10,paddleWidth,paddleHeight,5);
+  ctx.fillStyle = grad;
+  ctx.shadowColor = "rgba(0,0,0,0.4)";
+  ctx.shadowBlur = 6;
+  ctx.fill();
+  ctx.closePath();
+  ctx.shadowBlur=0;
+}
+
+// Confetti
+function createConfetti() {
+  confettiParticles = [];
+  for(let i=0;i<100;i++){
+    confettiParticles.push({x:Math.random()*canvas.width,y:Math.random()*canvas.height/2,r:Math.random()*6+2,color:`hsl(${Math.random()*360},100%,50%)`,dx:(Math.random()-0.5)*2,dy:Math.random()*2+1});
+  }
+}
+function drawConfetti(){
+  confettiParticles.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    p.x += p.dx; p.y += p.dy;
+    if(p.y>canvas.height) p.y=-10;
+    if(p.x>canvas.width) p.x=0;
+    if(p.x<0) p.x=canvas.width;
+  });
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawBricks();
+  drawBall();
+  drawPaddle();
+  collisionDetection();
+
+  if(x+dx>canvas.width-ballRadius||x+dx<ballRadius) dx=-dx;
+  if(y+dy<ballRadius) dy=-dy;
+  else if(y+dy>canvas.height-ballRadius-paddleHeight-10){
+    if(x>paddleX && x<paddleX+paddleWidth) dy=-dy;
+    else {gameRunning=false; showPopup("Game Over! 🎂"); return;}
+  }
+
+  x+=dx; y+=dy;
+  if(rightPressed && paddleX<canvas.width-paddleWidth) paddleX+=canvas.width*0.02;
+  else if(leftPressed && paddleX>0) paddleX-=canvas.width*0.02;
+
+  if(confettiParticles.length>0) drawConfetti();
+  if(gameRunning) requestAnimationFrame(draw);
+}
+
+// Controls
+document.addEventListener("keydown", e => {if(e.key==="ArrowRight") rightPressed=true; else if(e.key==="ArrowLeft") leftPressed=true;});
+document.addEventListener("keyup", e => {if(e.key==="ArrowRight") rightPressed=false; else if(e.key==="ArrowLeft") leftPressed=false;});
+document.addEventListener("mousemove", e => {let relX=e.clientX-canvas.offsetLeft; if(relX>0 && relX<canvas.width) paddleX=relX-paddleWidth/2;});
+document.addEventListener("touchmove", e => {let tX=e.touches[0].clientX-canvas.offsetLeft; if(tX>0 && tX<canvas.width) paddleX=tX-paddleWidth/2;});
+
+// Popup
+function showPopup(msg){document.getElementById("popupMessage").innerText=msg;document.getElementById("popup").style.display="block";}
+function restartGame(){score=0;x=canvas.width/2;y=canvas.height-paddleHeight-30;dx=canvas.width*0.008;dy=-canvas.width*0.008;paddleX=(canvas.width-paddleWidth)/2;buildBricks();gameRunning=true;confettiParticles=[];document.getElementById("popup").style.display="none";draw();}
+function startGame(){document.getElementById("startScreen").style.display="none";resizeCanvas();score=0;gameRunning=true;draw();}
+resizeCanvas();
+</script>
+</body>
+</html>
